@@ -8,6 +8,7 @@ import * as tme from './providers/tme.js';
 import * as farnell from './providers/farnell.js';
 import { pickPrice } from './lib/normalize.js';
 import { getRates, toUSD } from './lib/fx.js';
+import { resolveKeys } from './lib/keys.js';
 
 const PROVIDERS = [mouser, digikey, tme, farnell];
 const CONCURRENCY = 4;
@@ -67,8 +68,9 @@ export default async function handler(req, res) {
   if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch (e) { return res.status(400).json({ error: 'bad json' }); } }
   if (!payload || !Array.isArray(payload.rows)) return res.status(400).json({ error: 'rows[] required' });
 
-  const keys = payload.keys || {};
-  const demo = payload.demo === true || keys.mouser === 'demo';
+  const payloadKeys = payload.keys || {};
+  const demo = payload.demo === true || payloadKeys.mouser === 'demo';
+  const keys = resolveKeys(payloadKeys);
   const enabled = {};
   for (const p of PROVIDERS) {
     enabled[p.id] = demo || p.fields.every((f) => !!keys[f]);

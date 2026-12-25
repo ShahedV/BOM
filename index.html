@@ -84,18 +84,27 @@
 <main>
   <section>
     <h2>کلیدهای دسترسی</h2>
-    <div class="grid3">
-      <div><label>Mouser API Key</label><input type="password" id="mouserKey" placeholder="apiKey" /></div>
-      <div><label>DigiKey Client ID</label><input type="password" id="digiKeyId" placeholder="client_id" /></div>
-      <div><label>DigiKey Client Secret</label><input type="password" id="digiKeySecret" placeholder="client_secret" /></div>
-      <div><label>TME Client ID</label><input type="password" id="tmeId" placeholder="client_id" /></div>
-      <div><label>TME Client Secret</label><input type="password" id="tmeSecret" placeholder="client_secret" /></div>
-      <div><label>Farnell API Key</label><input type="password" id="farnellKey" placeholder="apiKey" /></div>
+    <div id="serverStatus" class="row" style="margin-top:0">
+      <span class="hint">در حال بررسی تنظیمات سرور…</span>
     </div>
+    <details style="margin-top:10px">
+      <summary style="cursor:pointer; color:var(--muted); font-size:12.5px">حالت پیشرفته: وارد کردن کلید در همین مرورگر (اختیاری)</summary>
+      <div class="grid3" style="margin-top:10px">
+        <div><label>Mouser API Key</label><input type="password" id="mouserKey" placeholder="apiKey" /></div>
+        <div><label>DigiKey Client ID</label><input type="password" id="digiKeyId" placeholder="client_id" /></div>
+        <div><label>DigiKey Client Secret</label><input type="password" id="digiKeySecret" placeholder="client_secret" /></div>
+        <div><label>TME Client ID</label><input type="password" id="tmeId" placeholder="client_id" /></div>
+        <div><label>TME Client Secret</label><input type="password" id="tmeSecret" placeholder="client_secret" /></div>
+        <div><label>Farnell API Key</label><input type="password" id="farnellKey" placeholder="apiKey" /></div>
+      </div>
+      <div class="row">
+        <button class="ghost" onclick="saveKeys()">ذخیره در مرورگر</button>
+        <span class="hint">اگر اینجا کلید بدهی، برای همان درخواست بر کلید سرور اولویت دارد. معمولاً لازم نیست.</span>
+      </div>
+    </details>
     <div class="row">
-      <button class="ghost" onclick="saveKeys()">ذخیره در مرورگر</button>
       <button class="ghost" onclick="toggleDemo()" id="demoBtn">حالت آزمایشی: خاموش</button>
-      <span class="hint">کلیدها فقط در همین مرورگر می‌مانند و در هر درخواست به سرور می‌روند؛ آن سمت ذخیره نمی‌شوند. هر توزیع‌کننده که کلیدش را ندهی، ستونش خالی می‌ماند.</span>
+      <span class="hint" id="modeHint">اگر کلیدهای سرور تنظیم شده باشند، کافی است فایل BOM را بدهی و استعلام بزنی.</span>
     </div>
   </section>
 
@@ -167,6 +176,7 @@ const LIFE_FA = { active: 'Active', nrnd: 'NRND', ltb: 'LTB', eol: 'منسوخ',
 const LIFE_CLS = { active: 'c-active', nrnd: 'c-nrnd', ltb: 'c-nrnd', eol: 'c-eol', unknown: 'c-unknown' };
 
 let rows = [], results = [], demo = false;
+let serverCfg = { anyConfigured: false, providers: [] };
 
 function el(id) { return document.getElementById(id); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -312,7 +322,7 @@ async function run() {
     farnell: el('farnellKey').value.trim(),
   };
   const hasAny = keys.mouser || (keys.digikeyClientId && keys.digikeySecret) || (keys.tmeClientId && keys.tmeClientSecret) || keys.farnell;
-  if (!demo && !hasAny) { setMode('کلید یا حالت آزمایشی لازم است'); return; }
+  if (!demo && !hasAny && !serverCfg.anyConfigured) { setMode('کلیدی روی سرور تنظیم نشده و کلید محلی هم وارد نشده'); return; }
   el('runBtn').disabled = true;
   results = [];
   const chunkSize = 8;
@@ -437,7 +447,25 @@ drop.addEventListener('drop', (e) => {
   if (f) { el('file').files = e.dataTransfer.files; el('file').dispatchEvent(new Event('change')); }
 });
 
+async function loadConfig() {
+  try {
+    const r = await fetch('/api/config');
+    if (r.ok) serverCfg = await r.json();
+  } catch (e) { /* offline or local file: ignore */ }
+  const box = el('serverStatus');
+  if (!serverCfg.providers || !serverCfg.providers.length) {
+    box.innerHTML = '<span class="hint">وضعیت سرور در دسترس نیست؛ اگر کلید داری از «حالت پیشرفته» وارد کن.</span>';
+    return;
+  }
+  box.innerHTML = serverCfg.providers.map((p) =>
+    '<span class="chip ' + (p.configured ? 'c-in' : 'c-unknown') + '">' + esc(p.label) + (p.configured ? ' ✓' : ' —') + '</span>'
+  ).join('') + '<span class="hint">' + (serverCfg.anyConfigured
+    ? 'کلیدهای سرور تنظیم شده؛ کافی است فایل BOM را بدهی.'
+    : 'هنوز کلیدی روی سرور تنظیم نشده؛ یا env را در Vercel بگذار یا اینجا کلید بده.') + '</span>';
+}
+
 loadKeys();
+loadConfig();
 </script>
 </body>
 </html>

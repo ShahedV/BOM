@@ -2,7 +2,7 @@ import { normLifecycle, classifyStock, parseDays } from '../lib/normalize.js';
 
 export const id = 'mouser';
 export const label = 'Mouser';
-export const fields = ['apiKey'];
+export const fields = ['mouser'];
 
 function toNum(v) {
   if (v == null) return null;
