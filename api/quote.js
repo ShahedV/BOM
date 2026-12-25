@@ -80,6 +80,7 @@ export default async function handler(req, res) {
   const rows = payload.rows.slice(0, 40).map((r) => ({
     pn: String(r.pn == null ? '' : r.pn).trim(),
     qty: Math.max(1, parseInt(r.qty, 10) || 1),
+    perBoard: r.perBoard == null ? null : Math.max(0, parseInt(r.perBoard, 10) || 0),
   })).filter((r) => r.pn);
 
   const rates = demo ? { USD: 1, EUR: 0.94, GBP: 0.79, PLN: 4.1 } : await getRates();
@@ -110,7 +111,7 @@ export default async function handler(req, res) {
       const pr = providers[p.id];
       if (pr && pr.ok && pr.extPrice != null && pr.extPrice < bestExt) { bestExt = pr.extPrice; best = p.id; }
     }
-    return { pn: row.pn, qty: row.qty, providers, best };
+    return { pn: row.pn, qty: row.qty, perBoard: row.perBoard, providers, best };
   });
 
   const totals = { lines: rows.length, demo };

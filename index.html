@@ -123,6 +123,11 @@
       <div><label>ستون شمارهٔ فنی (PN)</label><select id="pnCol"></select></div>
       <div><label>ستون تعداد</label><select id="qtyCol"></select></div>
     </div>
+    <div class="row" id="bomQtyBox" style="display:none">
+      <div style="max-width:210px"><label>تعداد برد (BOM quantity)</label><input type="text" id="boardQty" value="1" /></div>
+      <div style="max-width:210px"><label>درصد اضافه / ضایعات</label><input type="text" id="waste" value="0" /></div>
+      <span class="hint">تعداد کل هر خط = تعداد در هر برد × تعداد برد × (۱ + درصد اضافه)</span>
+    </div>
     <div class="scroll" id="previewWrap" style="display:none"><table id="preview"></table></div>
   </section>
 
@@ -263,6 +268,7 @@ function loadTable(header, body, sourceName) {
   pnSel.value = p >= 0 ? p : 0;
   qtySel.value = q >= 0 ? q : Math.min(1, header.length - 1);
   el('mapBox').style.display = 'grid';
+  el('bomQtyBox').style.display = 'flex';
   el('fileInfo').textContent = sourceName + ' — ' + body.length + ' خط، ' + header.length + ' ستون';
   let html = '<thead><tr>' + header.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>';
   body.slice(0, 8).forEach((r) => {
@@ -278,14 +284,22 @@ function loadTable(header, body, sourceName) {
 function buildRows() {
   const body = window._body || [];
   const pi = +el('pnCol').value, qi = +el('qtyCol').value;
-  rows = body.map((r) => ({
-    pn: String(r[pi] || '').trim(),
-    qty: Math.max(1, parseInt(String(r[qi] || '1').replace(/[^0-9]/g, ''), 10) || 1),
-  })).filter((r) => r.pn);
-  setMode(rows.length + ' خط آماده');
+  const boards = Math.max(1, parseInt(String(el('boardQty').value || '1').replace(/[^0-9]/g, ''), 10) || 1);
+  const waste = Math.max(0, parseFloat(String(el('waste').value || '0').replace(/[^0-9.]/g, '')) || 0);
+  rows = body.map((r) => {
+    const per = Math.max(1, parseInt(String(r[qi] || '1').replace(/[^0-9]/g, ''), 10) || 1);
+    return {
+      pn: String(r[pi] || '').trim(),
+      perBoard: per,
+      qty: Math.ceil(per * boards * (1 + waste / 100)),
+    };
+  }).filter((r) => r.pn);
+  setMode(rows.length + ' خط × ' + boards + ' برد');
 }
 el('pnCol').addEventListener('change', buildRows);
 el('qtyCol').addEventListener('change', buildRows);
+el('boardQty').addEventListener('input', buildRows);
+el('waste').addEventListener('input', buildRows);
 
 /* ---------- quote ---------- */
 async function run() {
@@ -340,7 +354,7 @@ function render() {
   const onlyHealthy = el('onlyHealthy').checked;
   const list = onlyHealthy ? results.filter(isHealthy) : results;
 
-  let head = '<thead><tr><th rowspan="2">#</th><th rowspan="2">PN</th><th rowspan="2">Qty</th><th rowspan="2">وضعیت</th>';
+  let head = '<thead><tr><th rowspan="2">#</th><th rowspan="2">PN</th><th rowspan="2">برد</th><th rowspan="2">کل</th><th rowspan="2">وضعیت</th>';
   for (const p of PROVIDERS) head += '<th class="grp" colspan="3">' + p.label + '</th>';
   head += '<th rowspan="2">بهتر</th></tr><tr>';
   for (const p of PROVIDERS) head += '<th>موجودی</th><th>واحد $</th><th>جمع $</th>';
@@ -355,7 +369,9 @@ function render() {
     let anyOk = PROVIDERS.some((p) => r.providers[p.id] && r.providers[p.id].ok);
     if (!anyOk && onlyHealthy) return;
     shown++;
-    body += '<tr><td class="num">' + shown + '</td><td>' + esc(r.pn) + '</td><td class="num">' + fmt(r.qty, 0) + '</td>'
+    body += '<tr><td class="num">' + shown + '</td><td>' + esc(r.pn) + '</td>'
+      + '<td class="num">' + fmt(r.perBoard != null ? r.perBoard : null, 0) + '</td>'
+      + '<td class="num">' + fmt(r.qty, 0) + '</td>'
       + '<td><span class="chip ' + (LIFE_CLS[life] || 'c-unknown') + '">' + (LIFE_FA[life] || '—') + '</span></td>';
     for (const p of PROVIDERS) {
       const pr = r.providers[p.id] || {};
@@ -377,19 +393,23 @@ function render() {
   el('res').innerHTML = head + body;
   el('resWrap').style.display = 'block';
 
-  let t = '';
+  const boards = Math.max(1, parseInt(String(el('boardQty').value || '1').replace(/[^0-9]/g, ''), 10) || 1);
+  let t = '<span>جمع این BOM (' + fmt(boards, 0) + ' برد):</span>';
   PROVIDERS.forEach((p) => { t += '<span>' + p.label + ': ' + fmt(totals[p.id], 2) + ' $</span>'; });
   const bestTot = PROVIDERS.map((p) => ({ l: p.label, v: totals[p.id] })).filter((x) => x.v > 0).sort((a, b) => a.v - b.v)[0];
-  el('totals').innerHTML = t + (bestTot ? '<span class="best">کم‌ترین جمع: ' + bestTot.l + ' — ' + fmt(bestTot.v, 2) + ' $</span>' : '');
+  el('totals').innerHTML = t + (bestTot
+    ? '<span class="best">کم‌ترین جمع: ' + bestTot.l + ' — ' + fmt(bestTot.v, 2) + ' $</span>'
+      + '<span class="muted">هزینهٔ هر برد با ' + bestTot.l + ': ' + fmt(bestTot.v / boards, 2) + ' $</span>'
+    : '');
   window._totals = totals;
 }
 
 function exportCsv() {
-  const head = ['pn', 'qty', 'lifecycle', 'best'];
+  const head = ['pn', 'per_board', 'qty', 'lifecycle', 'best'];
   for (const p of PROVIDERS) head.push(p.id + '_stock', p.id + '_status', p.id + '_lead', p.id + '_unit', p.id + '_ext');
   const lines = [head.join(',')];
   results.forEach((r) => {
-    const row = [r.pn, r.qty, lifeOf(r), r.best || ''];
+    const row = [r.pn, r.perBoard != null ? r.perBoard : '', r.qty, lifeOf(r), r.best || ''];
     for (const p of PROVIDERS) {
       const pr = (r.providers && r.providers[p.id]) || {};
       row.push(pr.ok ? (pr.stock && pr.stock.qty != null ? pr.stock.qty : '') : '',
