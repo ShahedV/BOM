@@ -1,0 +1,7 @@
+{
+  "name": "bomquote",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BOM quote from Mouser and DigiKey via Vercel serverless function"
+}

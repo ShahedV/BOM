@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BOM Quote — استعلام موجودی و قیمت</title>
+<script src="./xlsx.full.min.js"></script>
+<style>
+  :root { --bg:#0f1521; --panel:#18202e; --line:#2b3648; --text:#e6ecf5; --muted:#93a1b5; --accent:#4da3ff; --ok:#3ddc97; --bad:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:Tahoma, Arial, sans-serif; font-size:14px; }
+  header { padding:18px 22px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:18px; font-weight:600; }
+  header span { color:var(--muted); font-size:12px; }
+  main { padding:20px 22px; max-width:1400px; margin:0 auto; display:grid; gap:16px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  h2 { margin:0 0 12px; font-size:14px; font-weight:600; color:var(--accent); }
+  label { display:block; margin:8px 0 4px; color:var(--muted); font-size:12px; }
+  input[type=text], input[type=password], select { width:100%; padding:8px 10px; background:#0e1522; border:1px solid var(--line); border-radius:6px; color:var(--text); font-family:inherit; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .grid3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+  button { background:var(--accent); color:#04121f; border:0; padding:9px 16px; border-radius:6px; font-family:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); font-weight:400; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:7px 8px; text-align:right; white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .num { font-variant-numeric:tabular-nums; direction:ltr; text-align:left; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .muted { color:var(--muted); }
+  .best { background:rgba(61,220,151,.08); }
+  .scroll { overflow:auto; max-height:60vh; }
+  .hint { color:var(--muted); font-size:12px; line-height:1.7; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; background:#233047; color:var(--muted); font-size:11px; }
+  .totals { margin-top:10px; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>BOM Quote</h1><span>موجودی و قیمت از Mouser و DigiKey</span></div>
+  <div id="mode" class="badge">آماده</div>
+</header>
+
+<main>
+  <section>
+    <h2>۱ — کلیدهای دسترسی</h2>
+    <div class="grid3">
+      <div><label>Mouser API Key</label><input type="password" id="mouserKey" placeholder="apiKey" /></div>
+      <div><label>DigiKey Client ID</label><input type="password" id="digiKeyId" placeholder="client_id" /></div>
+      <div><label>DigiKey Client Secret</label><input type="password" id="digiKeySecret" placeholder="client_secret" /></div>
+    </div>
+    <div class="row">
+      <button class="ghost" onclick="saveKeys()">ذخیره در مرورگر</button>
+      <button class="ghost" onclick="toggleDemo()" id="demoBtn">حالت آزمایشی: خاموش</button>
+      <span class="hint">کلیدها فقط در همین مرورگر ذخیره می‌شوند و در هر درخواست به سرور تو می‌روند؛ روی سرور ذخیره نمی‌شوند.</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>۲ — فایل BOM</h2>
+    <div class="row">
+      <input type="file" id="file" accept=".xlsx,.xls,.csv" />
+      <span class="hint" id="fileInfo"></span>
+    </div>
+    <div class="grid2" id="mapBox" style="display:none">
+      <div><label>ستون شمارهٔ فنی (PN)</label><select id="pnCol"></select></div>
+      <div><label>ستون تعداد</label><select id="qtyCol"></select></div>
+    </div>
+    <div class="scroll" id="previewWrap" style="display:none"><table id="preview"></table></div>
+  </section>
+
+  <section>
+    <h2>۳ — نتیجه</h2>
+    <div class="row">
+      <button id="runBtn" onclick="run()" disabled>استعلام قیمت</button>
+      <button class="ghost" id="csvBtn" onclick="exportCsv()" disabled>دانلود CSV</button>
+      <span class="hint" id="progress"></span>
+    </div>
+    <div class="scroll" id="resWrap" style="display:none"><table id="res"></table></div>
+    <div class="totals" id="totals"></div>
+  </section>
+
+  <section>
+    <h2>راهنما</h2>
+    <div class="hint">
+      ستون‌های لازم: یک ستون شمارهٔ فنی (مثل MPN یا Mouser Part Number) و یک ستون تعداد. اگر فایل CSV است، با کدگذاری UTF-8 ذخیره کن.
+      هر خط دو درخواست موازی می‌رود؛ نتیجه‌ها در جدول می‌آیند و جمع هر توزیع‌کننده پایین جدول نوشته می‌شود.
+      دیجی‌کی به تأیید اپلیکیشن نیاز دارد و کلیدش از پرتال DigiKey گرفته می‌شود؛ موزر فقط apiKey می‌خواهد.
+    </div>
+  </section>
+</main>
+
+<script>
+let rows = [];      // [{pn, qty}] from file
+let results = [];
+let demo = false;
+
+function el(id) { return document.getElementById(id); }
+
+function loadKeys() {
+  try {
+    const k = JSON.parse(localStorage.getItem('bomquote_keys') || '{}');
+    el('mouserKey').value = k.mouser || '';
+    el('digiKeyId').value = k.digiKeyId || '';
+    el('digiKeySecret').value = k.digiKeySecret || '';
+  } catch (e) {}
+}
+function saveKeys() {
+  localStorage.setItem('bomquote_keys', JSON.stringify({
+    mouser: el('mouserKey').value.trim(),
+    digiKeyId: el('digiKeyId').value.trim(),
+    digiKeySecret: el('digiKeySecret').value.trim(),
+  }));
+  setMode('کلیدها ذخیره شد');
+}
+function toggleDemo() {
+  demo = !demo;
+  el('demoBtn').textContent = 'حالت آزمایشی: ' + (demo ? 'روشن' : 'خاموش');
+  setMode(demo ? 'آزمایشی' : 'آماده');
+}
+function setMode(t) { el('mode').textContent = t; }
+
+el('file').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const buf = await f.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const data = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+  if (!data.length) { setMode('فایل خالی است'); return; }
+  const header = data[0].map((h, i) => String(h || ('ستون ' + (i + 1))));
+  const body = data.slice(1).filter((r) => r.some((c) => String(c).trim() !== ''));
+
+  const pnSel = el('pnCol'), qtySel = el('qtyCol');
+  pnSel.innerHTML = ''; qtySel.innerHTML = '';
+  header.forEach((h, i) => {
+    pnSel.add(new Option(h, i));
+    qtySel.add(new Option(h, i));
+  });
+  const findCol = (tests) => header.findIndex((h) => tests.some((t) => String(h).toLowerCase().includes(t)));
+  const p = findCol(['mpn', 'part number', 'partnumber', 'mouser', 'pn', 'شماره', 'کد']);
+  const q = findCol(['qty', 'quantity', 'count', 'تعداد']);
+  pnSel.value = p >= 0 ? p : 0;
+  qtySel.value = q >= 0 ? q : Math.min(1, header.length - 1);
+  el('mapBox').style.display = 'grid';
+  el('fileInfo').textContent = f.name + ' — ' + body.length + ' خط، ' + header.length + ' ستون';
+
+  // preview first 8 rows
+  let html = '<tr>' + header.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>';
+  body.slice(0, 8).forEach((r) => {
+    html += '<tr>' + header.map((_, i) => '<td>' + esc(String(r[i] || '')) + '</td>').join('') + '</tr>';
+  });
+  el('preview').innerHTML = html;
+  el('previewWrap').style.display = 'block';
+  window._body = body; window._header = header;
+  buildRows();
+  el('runBtn').disabled = rows.length === 0;
+});
+
+function buildRows() {
+  const body = window._body || [];
+  const pi = +el('pnCol').value, qi = +el('qtyCol').value;
+  rows = body.map((r) => ({
+    pn: String(r[pi] || '').trim(),
+    qty: Math.max(1, parseInt(String(r[qi] || '1').replace(/[^0-9]/g, ''), 10) || 1),
+  })).filter((r) => r.pn);
+  setMode(rows.length + ' خط آماده');
+}
+el('pnCol').addEventListener('change', buildRows);
+el('qtyCol').addEventListener('change', buildRows);
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function fmt(n, d) { return n == null ? '—' : Number(n).toLocaleString('en-US', { maximumFractionDigits: d == null ? 2 : d }); }
+
+async function run() {
+  const keys = {
+    mouser: el('mouserKey').value.trim(),
+    digikeyClientId: el('digiKeyId').value.trim(),
+    digikeySecret: el('digiKeySecret').value.trim(),
+  };
+  if (!demo && !keys.mouser && !(keys.digikeyClientId && keys.digikeySecret)) {
+    setMode('کلید یا حالت آزمایشی لازم است'); return;
+  }
+  el('runBtn').disabled = true;
+  results = [];
+  const chunkSize = 10;
+  const chunks = [];
+  for (let i = 0; i < rows.length; i += chunkSize) chunks.push(rows.slice(i, i + chunkSize));
+  el('progress').textContent = 'در حال اجرا…';
+
+  for (let ci = 0; ci < chunks.length; ci++) {
+    el('progress').textContent = 'بخش ' + (ci + 1) + ' از ' + chunks.length;
+    const resp = await fetch('/api/quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rows: chunks[ci], keys, demo }),
+    });
+    const j = await resp.json();
+    if (!resp.ok) { el('progress').textContent = 'خطا: ' + (j.error || resp.status); el('runBtn').disabled = false; return; }
+    results = results.concat(j.results || []);
+  }
+  el('progress').textContent = 'انجام شد — ' + results.length + ' خط';
+  render();
+  el('runBtn').disabled = false;
+  el('csvBtn').disabled = results.length === 0;
+}
+
+function render() {
+  let html = '<tr><th>#</th><th>PN</th><th>Qty</th><th>Mouser stock</th><th>Mouser unit $</th><th>Mouser ext $</th>'
+    + '<th>DigiKey stock</th><th>DigiKey unit $</th><th>DigiKey ext $</th><th>بهتر</th></tr>';
+  let tm = 0, td = 0;
+  results.forEach((r, i) => {
+    const m = r.mouser || {}, d = r.digikey || {};
+    const me = m.extPrice, de = d.extPrice;
+    if (me != null) tm += me;
+    if (de != null) td += de;
+    let best = '';
+    if (me != null && de != null) best = me <= de ? 'Mouser' : 'DigiKey';
+    else if (me != null) best = 'Mouser';
+    else if (de != null) best = 'DigiKey';
+    html += '<tr>'
+      + '<td class="num">' + (i + 1) + '</td>'
+      + '<td>' + esc(r.pn) + '</td>'
+      + '<td class="num">' + fmt(r.qty, 0) + '</td>'
+      + '<td class="num ' + (m.ok ? '' : 'bad') + '">' + (m.ok ? fmt(m.stock, 0) : (m.error || '—')) + '</td>'
+      + '<td class="num">' + (m.unitPrice != null ? fmt(m.unitPrice, 4) : '—') + '</td>'
+      + '<td class="num">' + (me != null ? fmt(me, 2) : '—') + '</td>'
+      + '<td class="num ' + (d.ok ? '' : 'bad') + '">' + (d.ok ? fmt(d.stock, 0) : (d.error || '—')) + '</td>'
+      + '<td class="num">' + (d.unitPrice != null ? fmt(d.unitPrice, 4) : '—') + '</td>'
+      + '<td class="num">' + (de != null ? fmt(de, 2) : '—') + '</td>'
+      + '<td class="' + (best ? 'best' : '') + '">' + best + '</td>'
+      + '</tr>';
+  });
+  el('res').innerHTML = html;
+  el('resWrap').style.display = 'block';
+  el('totals').textContent = 'جمع Mouser: ' + fmt(tm, 2) + ' $ — جمع DigiKey: ' + fmt(td, 2) + ' $'
+    + (tm && td ? ' — اختلاف: ' + fmt(Math.abs(tm - td), 2) + ' $' : '');
+  window._tm = tm; window._td = td;
+}
+
+function exportCsv() {
+  const head = ['pn', 'qty', 'mouser_stock', 'mouser_unit', 'mouser_ext', 'mouser_lead', 'digikey_stock', 'digikey_unit', 'digikey_ext', 'digikey_lead', 'better'];
+  const lines = [head.join(',')];
+  results.forEach((r) => {
+    const m = r.mouser || {}, d = r.digikey || {};
+    const best = (m.extPrice != null && d.extPrice != null) ? (m.extPrice <= d.extPrice ? 'Mouser' : 'DigiKey')
+      : (m.extPrice != null ? 'Mouser' : (d.extPrice != null ? 'DigiKey' : ''));
+    lines.push([r.pn, r.qty, m.stock ?? '', m.unitPrice ?? '', m.extPrice ?? '', m.leadTime ?? '', d.stock ?? '', d.unitPrice ?? '', d.extPrice ?? '', d.leadTime ?? '', best]
+      .map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(','));
+  });
+  lines.push(['TOTAL', '', '', '', window._tm.toFixed(2), '', '', '', window._td.toFixed(2), '', ''].join(','));
+  const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'bom-quote.csv';
+  a.click();
+}
+
+loadKeys();
+</script>
+</body>
+</html>
