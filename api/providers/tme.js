@@ -1,100 +1,161 @@
 import { normLifecycle, classifyStock, parseDays } from '../lib/normalize.js';
+import { pickPrice } from '../lib/normalize.js';
 
 export const id = 'tme';
 export const label = 'TME';
 export const fields = ['tmeClientId', 'tmeClientSecret'];
 
-const BASE = process.env.TME_BASE || 'https://api.tme.eu';
+// TME API v2 (tokens issued after 2026-05-14 work only with v2).
+const BASE = String(process.env.TME_BASE || 'https://api.tme.eu').replace(/\/$/, '');
+const COUNTRY = process.env.TME_COUNTRY || 'PL';
 
 let token = null;
 let tokenExp = 0;
 
 async function getToken(clientId, secret) {
-  if (token && Date.now() < tokenExp - 60000) return token;
-  const body = new URLSearchParams({
-    grant_type: 'client_credentials',
-    client_id: clientId,
-    client_secret: secret,
-  });
-  const r = await fetch(BASE + '/Token.json', {
+  if (token && Date.now() < tokenExp - 30000) return token;
+  const basic = Buffer.from(clientId + ':' + secret).toString('base64');
+  const r = await fetch(BASE + '/auth/token', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-    body,
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Authorization: 'Basic ' + basic,
+      Accept: 'application/json',
+    },
+    body: 'grant_type=client_credentials',
   });
   if (!r.ok) throw new Error('TME token HTTP ' + r.status);
   const j = await r.json();
-  token = j.access_token || j.token;
-  tokenExp = Date.now() + (j.expires_in || 600) * 1000;
+  token = j.access_token;
+  tokenExp = Date.now() + (j.expires_in || 300) * 1000;
   if (!token) throw new Error('TME token missing in response');
   return token;
 }
 
-function firstNumber(obj, keys) {
-  for (const k of keys) {
-    if (obj && obj[k] != null) {
-      const n = parseFloat(String(obj[k]).replace(/[^0-9.\-]/g, ''));
-      if (!isNaN(n)) return n;
+function num(v) {
+  if (v == null) return null;
+  const n = parseFloat(String(v).replace(/[^0-9.\-]/g, ''));
+  return isNaN(n) ? null : n;
+}
+
+// walk an object and collect price-break-like arrays
+function findBreaks(node, depth = 0) {
+  if (!node || depth > 6) return null;
+  if (Array.isArray(node)) {
+    if (node.length && typeof node[0] === 'object') {
+      const mapped = node.map((b) => ({
+        qty: num(b.amount ?? b.quantity ?? b.qty ?? b.min_quantity),
+        price: num(b.price ?? b.value ?? b.net_price ?? b.unit_price),
+        currency: b.currency || 'USD',
+      })).filter((b) => b.qty != null && b.price != null);
+      if (mapped.length) return mapped;
+    }
+    for (const it of node) {
+      const r = findBreaks(it, depth + 1);
+      if (r) return r;
+    }
+    return null;
+  }
+  if (typeof node === 'object') {
+    for (const k of Object.keys(node)) {
+      const r = findBreaks(node[k], depth + 1);
+      if (r) return r;
     }
   }
   return null;
 }
 
-function extractBreaks(item) {
-  const raw = item.price_list || item.prices || item.price_breaks || item.priceList || null;
-  const out = [];
-  if (Array.isArray(raw)) {
-    for (const b of raw) {
-      const q = firstNumber(b, ['amount', 'quantity', 'qty', 'min_quantity']);
-      const p = firstNumber(b, ['price', 'unit_price', 'value']);
-      if (q != null && p != null) out.push({ qty: q, price: p, currency: 'USD' });
+function findNumber(node, keys, depth = 0) {
+  if (!node || depth > 6) return null;
+  if (typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const it of node) {
+      const r = findNumber(it, keys, depth + 1);
+      if (r != null) return r;
     }
-  } else {
-    const p = firstNumber(item, ['unit_price', 'price']);
-    if (p != null) out.push({ qty: 1, price: p, currency: 'USD' });
+    return null;
   }
-  return out;
+  for (const k of Object.keys(node)) {
+    if (keys.includes(k.toLowerCase())) {
+      const n = num(node[k]);
+      if (n != null) return n;
+    }
+  }
+  for (const k of Object.keys(node)) {
+    const r = findNumber(node[k], keys, depth + 1);
+    if (r != null) return r;
+  }
+  return null;
+}
+
+function statusesOf(el) {
+  const arr = el.statuses || el.status || el.product_statuses || [];
+  if (Array.isArray(arr)) return arr.map((s) => (typeof s === 'string' ? s : (s.code || s.name || '')));
+  return [String(arr)];
+}
+
+function lifecycleFromStatuses(st) {
+  const s = st.join(' ').toUpperCase();
+  if (s.includes('NOT_IN_OFFER') || s.includes('PRODUCT_BLOCKED')) return 'eol';
+  if (s.includes('ONLY_FOR_SPECIAL_ORDER') || s.includes('AVAILABLE_WHILE_STOCKS_LAST')) return 'ltb';
+  if (s.includes('HARDLY_AVAILABLE')) return 'nrnd';
+  if (s.includes('NEW')) return 'active';
+  return normLifecycle('');
 }
 
 export async function lookup(pn, keys) {
   const t = await getToken(keys.tmeClientId, keys.tmeClientSecret);
-  const body = new URLSearchParams({
-    token: t,
-    country: 'PL',
-    language: 'en',
-    currency: 'USD',
-    symbols: pn,
-  });
-  const r = await fetch(BASE + '/Products/Search.json', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-    body,
-  });
-  if (!r.ok) throw new Error('TME HTTP ' + r.status);
-  const j = await r.json();
-  const list = (j.data && (j.data.product_list || j.data.products)) || j.product_list || j.products || [];
-  if (!list.length) return { source: id, ok: false, error: 'not found' };
+  const auth = { Authorization: 'Bearer ' + t, Accept: 'application/json', 'Accept-Language': 'en', 'request-context': 'anonymous' };
 
-  const exact = list.find((p) => String(p.original_symbol || p.symbol || '').toUpperCase() === pn.toUpperCase());
-  const p = exact || list[0];
+  // 1) resolve MPN -> TME symbol
+  const p1 = new URLSearchParams();
+  p1.append('mpns[]', pn);
+  p1.append('country', COUNTRY);
+  const r1 = await fetch(BASE + '/products?' + p1.toString(), { headers: auth });
+  if (!r1.ok) throw new Error('TME search HTTP ' + r1.status);
+  const j1 = await r1.json();
+  const elements = (j1.data && (j1.data.elements || j1.data.products)) || [];
+  if (!elements.length) return { source: id, ok: false, error: 'not found' };
+  const el = elements[0];
+  const symbol = el.symbol || el.symbol_name || null;
+  if (!symbol) return { source: id, ok: false, error: 'symbol missing in response' };
 
-  const qty = firstNumber(p, ['stock', 'quantity', 'available_quantity', 'in_stock']);
-  const leadText = p.lead_time || p.delivery_time || null;
-  const breaks = extractBreaks(p);
+  // 2) prices / stock / delivery
+  const p2 = new URLSearchParams();
+  p2.append('symbols[]', symbol);
+  p2.append('country', COUNTRY);
+  p2.append('currency', 'USD');
+  ['prices', 'stock', 'delivery'].forEach((s) => p2.append('scope[]', s));
+  p2.append('amounts[]', '1');
+  const r2 = await fetch(BASE + '/products/data?' + p2.toString(), { headers: auth });
+  let el2 = {};
+  if (r2.ok) {
+    const j2 = await r2.json();
+    el2 = (j2.data && (j2.data.elements || j2.data)) || {};
+    if (Array.isArray(el2)) el2 = el2[0] || {};
+  }
+
+  const merged = { ...el, ...(el2 || {}) };
+  const breaks = findBreaks(merged) || [];
+  const qty = findNumber(merged, ['quantity', 'stock', 'available_quantity', 'qty', 'in_stock']);
+  const st = statusesOf(merged);
+  const statusText = st.join(' ');
+  const leadDays = findNumber(merged, ['days', 'delivery_days', 'lead_time_days']);
 
   return {
     source: id,
     ok: true,
-    matched: p.symbol || null,
-    mfrPart: p.original_symbol || null,
+    matched: symbol,
+    mfrPart: merged.mpn || merged.original_symbol || merged.manufacturer_part_number || pn,
     stock: {
       qty,
-      status: classifyStock(qty, [p.status, p.product_status, leadText].filter(Boolean).join(' | ')),
-      text: p.stock === undefined ? null : String(p.stock),
-      leadDays: parseDays(leadText),
-      leadText,
+      status: classifyStock(qty, statusText),
+      text: statusText || (qty != null ? String(qty) : null),
+      leadDays,
+      leadText: leadDays != null ? leadDays + ' days' : null,
     },
-    lifecycle: normLifecycle(p.product_status || p.status || p.lifecycle),
+    lifecycle: lifecycleFromStatuses(st),
     breaks,
-    url: p.symbol ? ('https://www.tme.eu/en/details/' + String(p.symbol).toLowerCase() + '/') : null,
+    url: symbol ? ('https://www.tme.eu/en/details/' + String(symbol).toLowerCase() + '/') : null,
   };
 }
