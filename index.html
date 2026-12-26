@@ -392,8 +392,10 @@ function render() {
       const st = (pr.stock && pr.stock.status) || 'unknown';
       const qty = pr.stock && pr.stock.qty != null ? fmt(pr.stock.qty, 0) : '—';
       const lead = pr.stock && pr.stock.leadText ? '<div class="small">' + esc(pr.stock.leadText) + '</div>' : '';
+      const moq = pr.stock && pr.stock.moq ? '<div class="small">حداقل سفارش: ' + fmt(pr.stock.moq, 0) + '</div>' : '';
+      const belowMoq = pr.stock && pr.stock.moq && r.qty < pr.stock.moq ? '<div class="small" style="color:var(--warn)">زیر حداقل سفارش</div>' : '';
       if (pr.extPrice != null) totals[p.id] += pr.extPrice;
-      body += '<td><span class="chip ' + (STOCK_CLS[st] || 'c-unknown') + '">' + (STOCK_FA[st] || st) + '</span> ' + qty + lead + '</td>'
+      body += '<td><span class="chip ' + (STOCK_CLS[st] || 'c-unknown') + '">' + (STOCK_FA[st] || st) + '</span> ' + qty + lead + moq + belowMoq + '</td>'
         + '<td class="num">' + (pr.unitPrice != null ? fmt(pr.unitPrice, 4) : '—') + '</td>'
         + '<td class="num">' + (pr.extPrice != null ? fmt(pr.extPrice, 2) : '—') + '</td>';
     }

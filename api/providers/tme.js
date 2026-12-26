@@ -1,12 +1,11 @@
-import { normLifecycle, classifyStock, parseDays } from '../lib/normalize.js';
-import { pickPrice } from '../lib/normalize.js';
+import { normLifecycle, classifyStock, parseDays, parseIsoDuration, daysUntil } from '../lib/normalize.js';
 import { httpError } from '../lib/http.js';
 
 export const id = 'tme';
 export const label = 'TME';
 export const fields = ['tmeClientId', 'tmeClientSecret'];
 
-// TME API v2 (tokens issued after 2026-05-14 work only with v2).
+// TME API v2 (tokens issued after 2026-05-14 only work with v2).
 const BASE = String(process.env.TME_BASE || 'https://api.tme.eu').replace(/\/$/, '');
 const COUNTRY = process.env.TME_COUNTRY || 'PL';
 
@@ -39,74 +38,22 @@ function num(v) {
   return isNaN(n) ? null : n;
 }
 
-// walk an object and collect price-break-like arrays
-function findBreaks(node, depth = 0) {
-  if (!node || depth > 6) return null;
-  if (Array.isArray(node)) {
-    if (node.length && typeof node[0] === 'object') {
-      const mapped = node.map((b) => ({
-        qty: num(b.amount ?? b.quantity ?? b.qty ?? b.min_quantity),
-        price: num(b.price ?? b.value ?? b.net_price ?? b.unit_price),
-        currency: b.currency || 'USD',
-      })).filter((b) => b.qty != null && b.price != null);
-      if (mapped.length) return mapped;
-    }
-    for (const it of node) {
-      const r = findBreaks(it, depth + 1);
-      if (r) return r;
-    }
-    return null;
-  }
-  if (typeof node === 'object') {
-    for (const k of Object.keys(node)) {
-      const r = findBreaks(node[k], depth + 1);
-      if (r) return r;
-    }
-  }
-  return null;
-}
-
-function findNumber(node, keys, depth = 0) {
-  if (!node || depth > 6) return null;
-  if (typeof node !== 'object') return null;
-  if (Array.isArray(node)) {
-    for (const it of node) {
-      const r = findNumber(it, keys, depth + 1);
-      if (r != null) return r;
-    }
-    return null;
-  }
-  for (const k of Object.keys(node)) {
-    if (keys.includes(k.toLowerCase())) {
-      const n = num(node[k]);
-      if (n != null) return n;
-    }
-  }
-  for (const k of Object.keys(node)) {
-    const r = findNumber(node[k], keys, depth + 1);
-    if (r != null) return r;
-  }
-  return null;
-}
-
-function statusesOf(el) {
-  const arr = el.statuses || el.status || el.product_statuses || [];
-  if (Array.isArray(arr)) return arr.map((s) => (typeof s === 'string' ? s : (s.code || s.name || '')));
-  return [String(arr)];
-}
-
 function lifecycleFromStatuses(st) {
   const s = st.join(' ').toUpperCase();
   if (s.includes('NOT_IN_OFFER') || s.includes('PRODUCT_BLOCKED')) return 'eol';
   if (s.includes('ONLY_FOR_SPECIAL_ORDER') || s.includes('AVAILABLE_WHILE_STOCKS_LAST')) return 'ltb';
   if (s.includes('HARDLY_AVAILABLE')) return 'nrnd';
-  if (s.includes('NEW')) return 'active';
   return normLifecycle('');
 }
 
 export async function lookup(pn, keys) {
   const t = await getToken(keys.tmeClientId, keys.tmeClientSecret);
-  const auth = { Authorization: 'Bearer ' + t, Accept: 'application/json', 'Accept-Language': 'en', 'request-context': 'anonymous' };
+  const auth = {
+    Authorization: 'Bearer ' + t,
+    Accept: 'application/json',
+    'Accept-Language': 'en',
+    'request-context': 'anonymous',
+  };
 
   // 1) resolve MPN -> TME symbol
   const p1 = new URLSearchParams();
@@ -117,8 +64,9 @@ export async function lookup(pn, keys) {
   const j1 = await r1.json();
   const elements = (j1.data && (j1.data.elements || j1.data.products)) || [];
   if (!elements.length) return { source: id, ok: false, error: 'not found' };
+
   const el = elements[0];
-  const symbol = el.symbol || el.symbol_name || null;
+  const symbol = el.symbol || null;
   if (!symbol) return { source: id, ok: false, error: 'symbol missing in response' };
 
   // 2) prices / stock / delivery
@@ -129,34 +77,58 @@ export async function lookup(pn, keys) {
   ['prices', 'stock', 'delivery'].forEach((s) => p2.append('scope[]', s));
   p2.append('amounts[]', '1');
   const r2 = await fetch(BASE + '/products/data?' + p2.toString(), { headers: auth });
-  let el2 = {};
+  let d = {};
   if (r2.ok) {
     const j2 = await r2.json();
-    el2 = (j2.data && (j2.data.elements || j2.data)) || {};
-    if (Array.isArray(el2)) el2 = el2[0] || {};
+    d = (j2.data && (j2.data.elements || j2.data)) || {};
+    if (Array.isArray(d)) d = d[0] || {};
+  } else {
+    throw await httpError('TME data', r2);
   }
 
-  const merged = { ...el, ...(el2 || {}) };
-  const breaks = findBreaks(merged) || [];
-  const qty = findNumber(merged, ['quantity', 'stock', 'available_quantity', 'qty', 'in_stock']);
-  const st = statusesOf(merged);
-  const statusText = st.join(' ');
-  const leadDays = findNumber(merged, ['days', 'delivery_days', 'lead_time_days']);
+  const qty = num(d.stock_quantity) ?? num(el.stock_quantity);
+  const priceEls = (d.prices && d.prices.elements) || [];
+  const currency = (d.prices && d.prices.currency) || 'USD';
+  const breaks = priceEls.map((b) => ({ qty: num(b.amount), price: num(b.price), currency }))
+    .filter((b) => b.qty != null && b.price != null);
+
+  // deliveries: in-stock line, otherwise waiting period / supply date
+  const del = (d.deliveries && d.deliveries.elements) || [];
+  const inStockLine = del.find((x) => String(x.status).includes('IN_STOCK') && num(x.amount) > 0);
+  const future = del.filter((x) => x.data && (x.data.waiting_period || x.data.supply_date))
+    .sort((a, b) => (daysUntil(a.data.supply_date) || 9e9) - (daysUntil(b.data.supply_date) || 9e9))[0];
+  let leadDays = null;
+  let leadText = null;
+  if (future && future.data) {
+    const w = future.data.waiting_period;
+    leadDays = parseIsoDuration(w) ?? daysUntil(future.data.supply_date);
+    const weeks = leadDays != null ? Math.round(leadDays / 7) : null;
+    leadText = weeks != null ? weeks + ' weeks (' + (future.data.supply_date || w) + ')' : (w || future.data.supply_date || null);
+  }
+
+  const statuses = [
+    ...(el.product_status || []),
+    ...(inStockLine ? ['IN_STOCK'] : []),
+    ...(future ? ['ON_ORDER'] : []),
+  ].map((s) => String(s));
+
+  const moq = num(el.minimal_amount);
 
   return {
     source: id,
     ok: true,
     matched: symbol,
-    mfrPart: merged.mpn || merged.original_symbol || merged.manufacturer_part_number || pn,
+    mfrPart: (el.manufacturer_symbols && el.manufacturer_symbols[0]) || pn,
     stock: {
       qty,
-      status: classifyStock(qty, statusText),
-      text: statusText || (qty != null ? String(qty) : null),
+      status: classifyStock(qty, statuses.join(' ') + (future ? ' on order' : '')),
+      text: qty != null ? String(qty) : null,
       leadDays,
-      leadText: leadDays != null ? leadDays + ' days' : null,
+      leadText,
+      moq: moq && moq > 1 ? moq : null,
     },
-    lifecycle: lifecycleFromStatuses(st),
+    lifecycle: lifecycleFromStatuses(statuses),
     breaks,
-    url: symbol ? ('https://www.tme.eu/en/details/' + String(symbol).toLowerCase() + '/') : null,
+    url: 'https://www.tme.eu/en/details/' + String(symbol).toLowerCase() + '/',
   };
 }

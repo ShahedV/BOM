@@ -36,3 +36,20 @@ export function parseDays(text) {
   const v = parseFloat(m[1]);
   return m[2].startsWith('w') ? Math.round(v * 7) : Math.round(v);
 }
+
+// ISO-8601 duration like P17W, P3M, P10D -> days
+export function parseIsoDuration(text) {
+  const s = String(text || '').toUpperCase();
+  const m = s.match(/^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?/);
+  if (!m) return null;
+  const [, y, mo, w, d] = m.map((v) => (v ? parseInt(v, 10) : 0));
+  const days = (y || 0) * 365 + (mo || 0) * 30 + (w || 0) * 7 + (d || 0);
+  return days > 0 ? days : null;
+}
+
+// ISO date (YYYY-MM-DD) -> days from today
+export function daysUntil(dateStr) {
+  const t = Date.parse(dateStr);
+  if (isNaN(t)) return null;
+  return Math.max(0, Math.round((t - Date.now()) / 86400000));
+}
