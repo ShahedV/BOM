@@ -33,3 +33,27 @@ export function configured(keys) {
 export function serverConfigured() {
   return configured(resolveKeys({}));
 }
+
+// Non-secret diagnostics: lengths only, plus the endpoint hosts actually in use.
+// Handy for checking that the right env var landed and whether a value looks truncated.
+export function diagnostics() {
+  const k = resolveKeys({});
+  const host = (u) => { try { return new URL(u).host; } catch (e) { return String(u); } };
+  return {
+    mouser: { keyLength: (k.mouser || '').length },
+    digikey: {
+      clientIdLength: (k.digikeyClientId || '').length,
+      secretLength: (k.digikeySecret || '').length,
+      base: host(process.env.DIGIKEY_BASE || 'https://api.digikey.com'),
+      apiVersion: String(process.env.DIGIKEY_API_VERSION || 'v4'),
+    },
+    tme: {
+      clientIdLength: (k.tmeClientId || '').length,
+      secretLength: (k.tmeClientSecret || '').length,
+      base: host(process.env.TME_BASE || 'https://api.tme.eu'),
+      country: process.env.TME_COUNTRY || 'PL',
+    },
+    farnell: { keyLength: (k.farnell || '').length },
+    fx: true,
+  };
+}

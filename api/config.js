@@ -1,7 +1,7 @@
 // GET /api/config — tells the UI which providers have keys configured on the server.
 // Never returns key values, only booleans.
 
-import { serverConfigured } from './lib/keys.js';
+import { serverConfigured, diagnostics } from './lib/keys.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -15,5 +15,6 @@ export default async function handler(req, res) {
       { id: 'farnell', label: 'Farnell', configured: conf.farnell },
     ],
     anyConfigured: Object.values(conf).some(Boolean),
+    diagnostics: diagnostics(),
   });
 }
