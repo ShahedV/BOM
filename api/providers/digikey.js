@@ -1,4 +1,5 @@
 import { normLifecycle, classifyStock, parseDays } from '../lib/normalize.js';
+import { httpError } from '../lib/http.js';
 
 export const id = 'digikey';
 export const label = 'DigiKey';
@@ -20,7 +21,7 @@ async function getToken(clientId, secret) {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
   });
-  if (!r.ok) throw new Error('DigiKey token HTTP ' + r.status);
+  if (!r.ok) throw await httpError('DigiKey token', r);
   const j = await r.json();
   token = j.access_token;
   tokenExp = Date.now() + (j.expires_in || 600) * 1000;
@@ -103,7 +104,7 @@ export async function lookup(pn, keys) {
     : { Keywords: pn, RecordCount: 10, RecordStartPosition: 0, ExcludeMarketPlaceProducts: true };
 
   const r = await fetch(url, { method: 'POST', headers: headers(clientId, t), body: JSON.stringify(body) });
-  if (!r.ok) throw new Error('DigiKey HTTP ' + r.status);
+  if (!r.ok) throw await httpError('DigiKey', r);
   const j = await r.json();
 
   const list = j.products || j.Products || [];

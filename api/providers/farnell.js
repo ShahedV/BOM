@@ -1,4 +1,5 @@
 import { normLifecycle, classifyStock, parseDays } from '../lib/normalize.js';
+import { httpError } from '../lib/http.js';
 
 export const id = 'farnell';
 export const label = 'Farnell';
@@ -42,7 +43,7 @@ export async function lookup(pn, keys) {
   const r = await fetch('https://api.element14.com/catalog/products?' + params.toString(), {
     headers: { Accept: 'application/json' },
   });
-  if (!r.ok) throw new Error('Farnell HTTP ' + r.status);
+  if (!r.ok) throw await httpError('Farnell', r);
   const j = await r.json();
   const list = findProductList(j);
   if (!list || !list.length) return { source: id, ok: false, error: 'not found' };

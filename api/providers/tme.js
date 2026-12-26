@@ -1,5 +1,6 @@
 import { normLifecycle, classifyStock, parseDays } from '../lib/normalize.js';
 import { pickPrice } from '../lib/normalize.js';
+import { httpError } from '../lib/http.js';
 
 export const id = 'tme';
 export const label = 'TME';
@@ -24,7 +25,7 @@ async function getToken(clientId, secret) {
     },
     body: 'grant_type=client_credentials',
   });
-  if (!r.ok) throw new Error('TME token HTTP ' + r.status);
+  if (!r.ok) throw await httpError('TME token', r);
   const j = await r.json();
   token = j.access_token;
   tokenExp = Date.now() + (j.expires_in || 300) * 1000;
@@ -112,7 +113,7 @@ export async function lookup(pn, keys) {
   p1.append('mpns[]', pn);
   p1.append('country', COUNTRY);
   const r1 = await fetch(BASE + '/products?' + p1.toString(), { headers: auth });
-  if (!r1.ok) throw new Error('TME search HTTP ' + r1.status);
+  if (!r1.ok) throw await httpError('TME search', r1);
   const j1 = await r1.json();
   const elements = (j1.data && (j1.data.elements || j1.data.products)) || [];
   if (!elements.length) return { source: id, ok: false, error: 'not found' };

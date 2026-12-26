@@ -1,4 +1,5 @@
 import { normLifecycle, classifyStock, parseDays } from '../lib/normalize.js';
+import { httpError } from '../lib/http.js';
 
 export const id = 'mouser';
 export const label = 'Mouser';
@@ -19,10 +20,13 @@ export async function lookup(pn, keys) {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ SearchByPartRequest: { mouserPartNumber: pn, partSearchOptions: 'None' } }),
   });
-  if (!r.ok) throw new Error('Mouser HTTP ' + r.status);
+  if (!r.ok) throw await httpError('Mouser', r);
   const j = await r.json();
   const parts = (j.SearchResults && j.SearchResults.Parts) || [];
-  if (!parts.length) return { source: id, ok: false, error: 'not found' };
+  if (!parts.length) {
+    const errs = Array.isArray(j.Errors) ? j.Errors.map((e) => (e.Message || e.Code || '')).join('; ') : '';
+    return { source: id, ok: false, error: 'not found' + (errs ? ' (' + errs.slice(0, 120) + ')' : '') };
+  }
 
   const exact = parts.find((p) => String(p.ManufacturerPartNumber || '').toUpperCase() === pn.toUpperCase());
   const p = exact || parts[0];
